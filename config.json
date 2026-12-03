@@ -1,5 +1,6 @@
 {
-  "supabaseUrl": "https://eitcxhaleozalguccseu.supabase.co",
-  "supabasePublishableKey": "sb_publishable_qd8B6lcY_Uu_wvbwVTeD4g_nHd5F0bi",
-  "tableName": "tasks"
+  "supabaseUrl": "https://ryppubxjdpagldaceolp.supabase.co",
+  "supabasePublishableKey": "sb_publishable_VKwaHj46tCC7a_lT_PdvNw_2qZp5ZYj",
+  "categoriesTable": "categories",
+  "tasksTable": "tasks"
 }

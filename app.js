@@ -1,693 +1,474 @@
+'use strict';
 
 let config;
-let baseUrl;
-let headers;
-let editingId = null;
+let apiBaseUrl;
+let apiHeaders;
+let categories = [];
+let tasks = [];
+let editingTaskId = null;
+let searchText = '';
 
-let tasksCache = [];
-let currentFilter = 'all';
-let searchQuery = '';
+const taskForm = document.getElementById('task-form');
+const taskTitleInput = document.getElementById('task-title');
+const taskDescriptionInput = document.getElementById('task-description');
+const taskCategorySelect = document.getElementById('task-category');
+const taskSubmitButton = document.getElementById('task-submit');
+const cancelEditButton = document.getElementById('cancel-edit');
 
-const form = document.getElementById('task-form');
-const titleInput = document.getElementById('task-title');
-const descInput = document.getElementById('task-description');
-const submitBtn = document.getElementById('task-submit');
-const cancelEditBtn = document.getElementById('cancel-edit');
-const list = document.getElementById('task-list');
-const statusEl = document.getElementById('status-message');
+const categoryForm = document.getElementById('category-form');
+const categoryNameInput = document.getElementById('category-name');
+const categoryList = document.getElementById('category-list');
+const categoryFilter = document.getElementById('category-filter');
+const statusFilter = document.getElementById('status-filter');
+const searchInput = document.getElementById('task-search');
+const taskList = document.getElementById('task-list');
+const statusMessage = document.getElementById('status-message');
+const refreshTasksButton = document.getElementById('refresh-tasks');
 
 const totalCount = document.getElementById('total-count');
-const activeCount = document.getElementById('active-count');
+const incompleteCount = document.getElementById('active-count');
 const completedCount = document.getElementById('completed-count');
 const visibleCount = document.getElementById('visible-count');
 
-const searchInput = document.getElementById('task-search');
-const filterButtons = document.querySelectorAll('.filter-button');
-
-
-/* ========================================
-   STATUS MESSAGES
-======================================== */
-
 function setStatus(message, isError = false) {
-    statusEl.textContent = message;
-    statusEl.classList.toggle('error', isError);
+  statusMessage.textContent = message;
+  statusMessage.classList.toggle('error', isError);
 }
 
+function setBusy(button, busy, busyText = 'Working...') {
+  if (!button) return;
+  if (busy) {
+    button.dataset.originalText = button.textContent;
+    button.textContent = busyText;
+    button.disabled = true;
+  } else {
+    button.textContent = button.dataset.originalText || button.textContent;
+    button.disabled = false;
+  }
+}
 
-/* ========================================
-   SUPABASE API
-======================================== */
+async function api(tableName, query = '', options = {}) {
+  const normalizedQuery = query ? (query.startsWith('?') ? query : `?${query}`) : '';
+  const response = await fetch(`${apiBaseUrl}/${encodeURIComponent(tableName)}${normalizedQuery}`, {
+    ...options,
+    headers: {
+      ...apiHeaders,
+      ...(options.headers || {})
+    }
+  });
 
-async function api(path, options = {}) {
+  const responseText = await response.text();
+  let responseData = null;
+  if (responseText) {
+    try {
+      responseData = JSON.parse(responseText);
+    } catch {
+      responseData = responseText;
+    }
+  }
 
-    const response = await fetch(
-        `${baseUrl}/${config.tableName}${path}`,
-        {
-            ...options,
-            headers: {
-                ...headers,
-                ...(options.headers || {})
-            }
-        }
+  if (!response.ok) {
+    const message = responseData && typeof responseData === 'object'
+      ? (responseData.message || responseData.details || responseData.hint || responseData.error || responseText)
+      : responseText;
+    throw new Error(`Request failed (${response.status}): ${message || response.statusText}`);
+  }
+
+  return responseData;
+}
+
+function populateCategoryControls() {
+  const selectedTaskCategory = taskCategorySelect.value;
+  const selectedFilterCategory = categoryFilter.value || 'all';
+
+  taskCategorySelect.replaceChildren();
+  const placeholder = document.createElement('option');
+  placeholder.value = '';
+  placeholder.textContent = categories.length ? 'Select a category' : 'Create a category first';
+  placeholder.disabled = true;
+  placeholder.selected = true;
+  taskCategorySelect.appendChild(placeholder);
+
+  categories.forEach(category => {
+    const option = document.createElement('option');
+    option.value = String(category.id);
+    option.textContent = category.name;
+    taskCategorySelect.appendChild(option);
+  });
+  if (categories.some(category => String(category.id) === selectedTaskCategory)) {
+    taskCategorySelect.value = selectedTaskCategory;
+  }
+  taskCategorySelect.disabled = categories.length === 0;
+  taskSubmitButton.disabled = categories.length === 0;
+
+  categoryFilter.replaceChildren();
+  const allOption = document.createElement('option');
+  allOption.value = 'all';
+  allOption.textContent = 'All categories';
+  categoryFilter.appendChild(allOption);
+  categories.forEach(category => {
+    const option = document.createElement('option');
+    option.value = String(category.id);
+    option.textContent = category.name;
+    categoryFilter.appendChild(option);
+  });
+  categoryFilter.value = categories.some(category => String(category.id) === selectedFilterCategory)
+    ? selectedFilterCategory
+    : 'all';
+}
+
+function renderCategories() {
+  categoryList.replaceChildren();
+  if (!categories.length) {
+    const item = document.createElement('li');
+    item.className = 'muted-item';
+    item.textContent = 'No categories yet. Add one above.';
+    categoryList.appendChild(item);
+    return;
+  }
+
+  categories.forEach(category => {
+    const item = document.createElement('li');
+    item.className = 'category-chip';
+    const dot = document.createElement('span');
+    dot.className = 'category-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const name = document.createElement('span');
+    name.textContent = category.name;
+    item.append(dot, name);
+    categoryList.appendChild(item);
+  });
+}
+
+async function loadCategories() {
+  const params = new URLSearchParams({ select: 'id,name', order: 'name.asc' });
+  const data = await api(config.categoriesTable, params.toString());
+  categories = Array.isArray(data) ? data : [];
+  populateCategoryControls();
+  renderCategories();
+}
+
+function buildTaskQuery() {
+  const params = new URLSearchParams({
+    select: '*,categories(name)',
+    order: 'id.asc'
+  });
+
+  const categoryId = categoryFilter.value;
+  if (categoryId && categoryId !== 'all') {
+    params.set('category_id', `eq.${categoryId}`);
+  }
+
+  const completedValue = statusFilter.value;
+  if (completedValue === 'true' || completedValue === 'false') {
+    params.set('completed', `eq.${completedValue}`);
+  }
+
+  return params.toString();
+}
+
+function getVisibleTasks() {
+  if (!searchText) return tasks;
+  return tasks.filter(task => {
+    const categoryName = task.categories?.name || '';
+    const combined = `${task.title || ''} ${task.description || ''} ${categoryName}`.toLowerCase();
+    return combined.includes(searchText);
+  });
+}
+
+function updateStats(visibleTasks) {
+  const completed = visibleTasks.filter(task => task.completed).length;
+  totalCount.textContent = visibleTasks.length;
+  completedCount.textContent = completed;
+  incompleteCount.textContent = visibleTasks.length - completed;
+  visibleCount.textContent = visibleTasks.length;
+}
+
+function createActionButton(label, className, handler) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `action-button ${className || ''}`.trim();
+  button.textContent = label;
+  button.addEventListener('click', handler);
+  return button;
+}
+
+function renderTasks() {
+  taskList.replaceChildren();
+  const visibleTasks = getVisibleTasks();
+  updateStats(visibleTasks);
+
+  if (!visibleTasks.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-state';
+    const title = document.createElement('strong');
+    const message = document.createElement('p');
+    if (!tasks.length) {
+      title.textContent = 'No tasks yet';
+      message.textContent = categories.length
+        ? 'Add your first task using the form.'
+        : 'Create a category first, then add a task.';
+    } else if (searchText) {
+      title.textContent = 'No matching tasks';
+      message.textContent = 'Try another search phrase or change the filters.';
+    } else {
+      title.textContent = 'Nothing in this view';
+      message.textContent = 'Try changing the category or completion filter.';
+    }
+    empty.append(title, message);
+    taskList.appendChild(empty);
+    return;
+  }
+
+  visibleTasks.forEach(task => {
+    const card = document.createElement('article');
+    card.className = `task-item${task.completed ? ' done' : ''}`;
+    card.dataset.id = task.id;
+
+    const topLine = document.createElement('div');
+    topLine.className = 'task-topline';
+
+    const title = document.createElement('h3');
+    title.className = 'task-title';
+    title.textContent = task.title;
+
+    const description = document.createElement('p');
+    description.className = 'task-description';
+    description.textContent = task.description || 'No description provided.';
+
+    topLine.appendChild(title);
+
+    const meta = document.createElement('div');
+    meta.className = 'task-meta';
+
+    const categoryBadge = document.createElement('span');
+    categoryBadge.className = 'task-category';
+    categoryBadge.textContent = task.categories?.name || 'Unassigned category';
+
+    const statusBadge = document.createElement('span');
+    statusBadge.className = 'task-status';
+    statusBadge.textContent = task.completed ? 'Completed' : 'Incomplete';
+    meta.append(categoryBadge, statusBadge);
+
+    const actions = document.createElement('div');
+    actions.className = 'task-actions';
+    actions.append(
+      createActionButton(task.completed ? 'Mark incomplete' : 'Mark complete', '', () => toggleTask(task)),
+      createActionButton('Edit', '', () => startEdit(task)),
+      createActionButton('Delete', 'delete', () => deleteTask(task.id))
     );
 
-    if (!response.ok) {
-
-        const errorText = await response.text();
-
-        let errorMessage = errorText;
-
-        try {
-            const errorData = JSON.parse(errorText);
-
-            errorMessage =
-                errorData.message ||
-                errorData.error_description ||
-                errorData.error ||
-                errorText;
-
-        } catch {
-            // Keep the original response text.
-        }
-
-        throw new Error(
-            `Request failed (${response.status}): ${errorMessage}`
-        );
-    }
-
-    const text = await response.text();
-
-    return text ? JSON.parse(text) : null;
+    card.append(topLine, description, meta, actions);
+    taskList.appendChild(card);
+  });
 }
 
-
-/* ========================================
-   LOAD TASKS
-======================================== */
-
-async function loadTasks() {
-
-    try {
-
-        const tasks = await api('?select=*&order=id.asc');
-
-        tasksCache = Array.isArray(tasks) ? tasks : [];
-
-        render();
-
-        if (tasksCache.length === 0) {
-            setStatus('No tasks yet. Add one above.');
-        } else {
-            setStatus('');
-        }
-
-    } catch (error) {
-
-        setStatus(
-            'Could not load tasks: ' + error.message,
-            true
-        );
-
-        console.error('Loading tasks failed:', error);
-    }
+async function loadTasks({ showMessage = false } = {}) {
+  setBusy(refreshTasksButton, true, 'Loading...');
+  taskList.innerHTML = '<div class="loading-state"><span class="spinner" aria-hidden="true"></span>Loading tasks...</div>';
+  try {
+    // This GET embeds the related category name through the tasks.category_id foreign key.
+    const data = await api(config.tasksTable, buildTaskQuery());
+    tasks = Array.isArray(data) ? data : [];
+    renderTasks();
+    if (showMessage) setStatus('Tasks refreshed from Supabase.');
+    else if (!tasks.length) setStatus('No tasks match the selected filters.');
+    else setStatus('');
+  } catch (error) {
+    taskList.replaceChildren();
+    setStatus(`Could not load tasks: ${error.message}`, true);
+    console.error('Loading tasks failed:', error);
+  } finally {
+    setBusy(refreshTasksButton, false);
+  }
 }
 
-
-/* ========================================
-   UPDATE DASHBOARD STATISTICS
-======================================== */
-
-function updateStats() {
-
-    const total = tasksCache.length;
-
-    const completed = tasksCache.filter(
-        task => task.completed
-    ).length;
-
-    const active = total - completed;
-
-    totalCount.textContent = total;
-    activeCount.textContent = active;
-    completedCount.textContent = completed;
+function resetTaskForm() {
+  editingTaskId = null;
+  taskForm.reset();
+  taskSubmitButton.innerHTML = '<span class="button-plus" aria-hidden="true">＋</span><span>Add task</span>';
+  cancelEditButton.hidden = true;
 }
-
-
-/* ========================================
-   FILTER AND SEARCH TASKS
-======================================== */
-
-function getFilteredTasks() {
-
-    return tasksCache.filter(task => {
-
-        const matchesFilter =
-            currentFilter === 'all' ||
-            (currentFilter === 'active' && !task.completed) ||
-            (currentFilter === 'completed' && task.completed);
-
-        const searchText =
-            `${task.title} ${task.description || ''}`.toLowerCase();
-
-        const matchesSearch =
-            searchText.includes(searchQuery);
-
-        return matchesFilter && matchesSearch;
-
-    });
-}
-
-
-/* ========================================
-   RENDER TASKS
-======================================== */
-
-function render() {
-
-    list.innerHTML = '';
-
-    updateStats();
-
-    const filteredTasks = getFilteredTasks();
-
-    visibleCount.textContent = filteredTasks.length;
-
-    if (filteredTasks.length === 0) {
-
-        const emptyState = document.createElement('div');
-
-        emptyState.className = 'empty-state';
-
-        if (tasksCache.length === 0) {
-            emptyState.textContent =
-                'No tasks yet. Add your first task!';
-        } else if (searchQuery) {
-            emptyState.textContent =
-                'No tasks match your search.';
-        } else {
-            emptyState.textContent =
-                'No tasks in this category.';
-        }
-
-        list.appendChild(emptyState);
-
-        return;
-    }
-
-    filteredTasks.forEach(task => {
-
-        const item = document.createElement('div');
-
-        item.className =
-            'task-item' + (task.completed ? ' done' : '');
-
-        item.dataset.id = task.id;
-
-
-        // Task title
-
-        const title = document.createElement('p');
-
-        title.className = 'task-title';
-
-        title.textContent = task.title;
-
-
-        // Task description
-
-        const description = document.createElement('p');
-
-        description.className = 'task-description';
-
-        description.textContent = task.description || '';
-
-
-        // Task status
-
-        const status = document.createElement('p');
-
-        status.className = 'task-status';
-
-        status.textContent = task.completed
-            ? 'Completed'
-            : 'Not completed';
-
-
-        // Toggle completion button
-
-        const toggle = document.createElement('button');
-
-        toggle.type = 'button';
-        toggle.className = 'toggle-task';
-
-        toggle.textContent = task.completed
-            ? 'Mark incomplete'
-            : 'Mark complete';
-
-        toggle.addEventListener('click', () => {
-            toggleTask(task);
-        });
-
-
-        // Edit button
-
-        const edit = document.createElement('button');
-
-        edit.type = 'button';
-        edit.className = 'edit-task';
-        edit.textContent = 'Edit';
-
-        edit.addEventListener('click', () => {
-            startEdit(task);
-        });
-
-
-        // Delete button
-
-        const del = document.createElement('button');
-
-        del.type = 'button';
-        del.className = 'delete-task';
-        del.textContent = 'Delete';
-
-        del.addEventListener('click', () => {
-            deleteTask(task.id);
-        });
-
-
-        // Add everything to the task card
-
-        item.append(
-            title,
-            description,
-            status,
-            toggle,
-            edit,
-            del
-        );
-
-        list.appendChild(item);
-
-    });
-
-}
-
-
-/* ========================================
-   START EDITING A TASK
-======================================== */
 
 function startEdit(task) {
-
-    editingId = task.id;
-
-    titleInput.value = task.title;
-
-    descInput.value = task.description || '';
-
-    submitBtn.innerHTML = '<span>Save changes</span>';
-
-    cancelEditBtn.hidden = false;
-
-    titleInput.focus();
-
+  editingTaskId = task.id;
+  taskTitleInput.value = task.title || '';
+  taskDescriptionInput.value = task.description || '';
+  taskCategorySelect.value = String(task.category_id);
+  taskSubmitButton.textContent = 'Save changes';
+  cancelEditButton.hidden = false;
+  taskTitleInput.focus();
+  setStatus(`Editing task #${task.id}.`);
 }
 
+async function saveTask(event) {
+  event.preventDefault();
+  const title = taskTitleInput.value.trim();
+  const description = taskDescriptionInput.value.trim();
+  const categoryId = Number(taskCategorySelect.value);
 
-/* ========================================
-   RESET FORM
-======================================== */
+  if (!title) {
+    setStatus('Task title is required.', true);
+    taskTitleInput.focus();
+    return;
+  }
+  if (!Number.isSafeInteger(categoryId) || categoryId <= 0) {
+    setStatus('Please select a category for this task.', true);
+    taskCategorySelect.focus();
+    return;
+  }
 
-function resetForm() {
-
-    editingId = null;
-
-    form.reset();
-
-    submitBtn.innerHTML =
-        '<span class="button-plus">＋</span><span>Add task</span>';
-
-    cancelEditBtn.hidden = true;
-
+  const payload = { title, description: description || null, category_id: categoryId };
+  setBusy(taskSubmitButton, true, editingTaskId === null ? 'Adding...' : 'Saving...');
+  try {
+    if (editingTaskId === null) {
+      await api(config.tasksTable, '', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        body: JSON.stringify(payload)
+      });
+      resetTaskForm();
+      await loadTasks();
+      setStatus('Task added successfully.');
+    } else {
+      const taskId = editingTaskId;
+      await api(config.tasksTable, `id=eq.${encodeURIComponent(taskId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+        body: JSON.stringify(payload)
+      });
+      resetTaskForm();
+      await loadTasks();
+      setStatus('Task updated successfully.');
+    }
+  } catch (error) {
+    setStatus(`Could not save task: ${error.message}`, true);
+    console.error('Saving task failed:', error);
+  } finally {
+    setBusy(taskSubmitButton, false);
+    if (editingTaskId === null) {
+      taskSubmitButton.innerHTML = '<span class="button-plus" aria-hidden="true">＋</span><span>Add task</span>';
+    } else {
+      taskSubmitButton.textContent = 'Save changes';
+    }
+  }
 }
-
-
-/* ========================================
-   CANCEL EDITING
-======================================== */
-
-cancelEditBtn.addEventListener('click', () => {
-
-    resetForm();
-
-    setStatus('Editing cancelled.');
-
-});
-
-
-/* ========================================
-   TOGGLE TASK COMPLETION
-======================================== */
 
 async function toggleTask(task) {
-
-    try {
-
-        await api(`?id=eq.${task.id}`, {
-
-            method: 'PATCH',
-
-            headers: {
-                'Content-Type': 'application/json'
-            },
-
-            body: JSON.stringify({
-                completed: !task.completed
-            })
-
-        });
-
-        await loadTasks();
-
-        setStatus('Task updated successfully.');
-
-    } catch (error) {
-
-        setStatus(
-            'Could not update task: ' + error.message,
-            true
-        );
-
-        console.error('Updating task failed:', error);
-
-    }
-
-}
-
-
-/* ========================================
-   DELETE TASK
-======================================== */
-
-async function deleteTask(id) {
-
-    const confirmed = window.confirm(
-        'Are you sure you want to delete this task?'
-    );
-
-    if (!confirmed) {
-        return;
-    }
-
-    try {
-
-        await api(`?id=eq.${id}`, {
-            method: 'DELETE'
-        });
-
-        if (editingId === id) {
-            resetForm();
-        }
-
-        await loadTasks();
-
-        setStatus('Task deleted successfully.');
-
-    } catch (error) {
-
-        setStatus(
-            'Could not delete task: ' + error.message,
-            true
-        );
-
-        console.error('Deleting task failed:', error);
-
-    }
-
-}
-
-
-/* ========================================
-   ADD OR EDIT TASK
-======================================== */
-
-form.addEventListener('submit', async (event) => {
-
-    event.preventDefault();
-
-    const body = {
-        title: titleInput.value.trim(),
-        description: descInput.value.trim()
-    };
-
-    if (!body.title) {
-
-        setStatus('Title is required.', true);
-
-        titleInput.focus();
-
-        return;
-    }
-
-    try {
-
-        if (editingId === null) {
-
-            // Add a new task
-
-            await api('', {
-
-                method: 'POST',
-
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Prefer': 'return=minimal'
-                },
-
-                body: JSON.stringify(body)
-
-            });
-
-            resetForm();
-
-            await loadTasks();
-
-            setStatus('Task added successfully.');
-
-        } else {
-
-            // Update an existing task
-
-            const id = editingId;
-
-            await api(`?id=eq.${id}`, {
-
-                method: 'PATCH',
-
-                headers: {
-                    'Content-Type': 'application/json',
-                    'Prefer': 'return=minimal'
-                },
-
-                body: JSON.stringify(body)
-
-            });
-
-            resetForm();
-
-            await loadTasks();
-
-            setStatus('Task saved successfully.');
-
-        }
-
-    } catch (error) {
-
-        setStatus(
-            'Could not save task: ' + error.message,
-            true
-        );
-
-        console.error('Saving task failed:', error);
-
-    }
-
-});
-
-
-/* ========================================
-   SEARCH TASKS
-======================================== */
-
-searchInput.addEventListener('input', () => {
-
-    searchQuery = searchInput.value.trim().toLowerCase();
-
-    render();
-
-});
-
-
-/* ========================================
-   FILTER BUTTONS
-======================================== */
-
-filterButtons.forEach(button => {
-
-    button.addEventListener('click', () => {
-
-        currentFilter = button.dataset.filter;
-
-        filterButtons.forEach(filterButton => {
-
-            const isActive =
-                filterButton === button;
-
-            filterButton.classList.toggle(
-                'active',
-                isActive
-            );
-
-            filterButton.setAttribute(
-                'aria-pressed',
-                String(isActive)
-            );
-
-        });
-
-        render();
-
+  try {
+    await api(config.tasksTable, `id=eq.${encodeURIComponent(task.id)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify({ completed: !task.completed })
     });
-
-});
-
-
-/* ========================================
-   KEYBOARD SHORTCUTS
-======================================== */
-
-document.addEventListener('keydown', event => {
-
-    const target = event.target;
-
-    const isTyping =
-        target instanceof HTMLElement &&
-        (
-            target.isContentEditable ||
-            ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
-        );
-
-
-    // Press / to focus the search field
-
-    if (
-        event.key === '/' &&
-        !isTyping &&
-        !event.ctrlKey &&
-        !event.metaKey &&
-        !event.altKey
-    ) {
-
-        event.preventDefault();
-
-        searchInput.focus();
-
-    }
-
-
-    // Press Escape to clear the search
-
-    if (event.key === 'Escape') {
-
-        if (searchInput.value || document.activeElement === searchInput) {
-
-            searchInput.value = '';
-
-            searchQuery = '';
-
-            searchInput.blur();
-
-            render();
-
-        }
-
-    }
-
-});
-
-
-/* ========================================
-   INITIALIZE APPLICATION
-======================================== */
-
-async function init() {
-
-    try {
-
-        // Load Supabase configuration
-
-        const response = await fetch('config.json');
-
-        if (!response.ok) {
-            throw new Error(
-                `Could not load config.json (${response.status})`
-            );
-        }
-
-        config = await response.json();
-
-
-        // Validate configuration
-
-        if (
-            !config.supabaseUrl ||
-            !config.supabasePublishableKey ||
-            !config.tableName
-        ) {
-
-            throw new Error(
-                'Missing Supabase configuration values.'
-            );
-
-        }
-
-
-        // Build the REST API URL
-
-        const projectUrl = config.supabaseUrl
-            .replace(/\/+$/, '')
-            .replace(/\/rest\/v1$/, '');
-
-        baseUrl = `${projectUrl}/rest/v1`;
-
-
-        // Supabase publishable keys belong in the apikey header.
-        // Do not send them as Authorization Bearer tokens.
-
-        headers = {
-            apikey: config.supabasePublishableKey
-        };
-
-
-        // Load tasks from Supabase
-
-        await loadTasks();
-
-    } catch (error) {
-
-        setStatus(
-            'Could not initialize application: ' + error.message,
-            true
-        );
-
-        console.error('Initialization failed:', error);
-
-    }
-
+    await loadTasks();
+    setStatus('Task completion status updated.');
+  } catch (error) {
+    setStatus(`Could not update task: ${error.message}`, true);
+    console.error('Updating task failed:', error);
+  }
 }
 
+async function deleteTask(taskId) {
+  if (!window.confirm('Are you sure you want to delete this task?')) return;
+  try {
+    await api(config.tasksTable, `id=eq.${encodeURIComponent(taskId)}`, { method: 'DELETE' });
+    if (editingTaskId === taskId) resetTaskForm();
+    await loadTasks();
+    setStatus('Task deleted successfully.');
+  } catch (error) {
+    setStatus(`Could not delete task: ${error.message}`, true);
+    console.error('Deleting task failed:', error);
+  }
+}
 
-// Start the application
+async function createCategory(event) {
+  event.preventDefault();
+  const name = categoryNameInput.value.trim();
+  if (!name) {
+    setStatus('Category name is required.', true);
+    categoryNameInput.focus();
+    return;
+  }
 
-init();
+  const submitButton = categoryForm.querySelector('button[type="submit"]');
+  setBusy(submitButton, true, '...');
+  try {
+    await api(config.categoriesTable, '', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+      body: JSON.stringify({ name })
+    });
+    categoryForm.reset();
+    await loadCategories();
+    // Select the newly created category in the task form, when possible.
+    const created = categories.find(category => category.name.toLowerCase() === name.toLowerCase());
+    if (created) taskCategorySelect.value = String(created.id);
+    setStatus(`Category "${name}" created successfully.`);
+  } catch (error) {
+    setStatus(`Could not create category: ${error.message}`, true);
+    console.error('Creating category failed:', error);
+  } finally {
+    setBusy(submitButton, false);
+    submitButton.textContent = '＋';
+  }
+}
+
+function installEventListeners() {
+  taskForm.addEventListener('submit', saveTask);
+  cancelEditButton.addEventListener('click', () => {
+    resetTaskForm();
+    setStatus('Editing cancelled.');
+  });
+  categoryForm.addEventListener('submit', createCategory);
+  categoryFilter.addEventListener('change', () => loadTasks());
+  statusFilter.addEventListener('change', () => loadTasks());
+  refreshTasksButton.addEventListener('click', () => loadTasks({ showMessage: true }));
+  searchInput.addEventListener('input', () => {
+    searchText = searchInput.value.trim().toLowerCase();
+    renderTasks();
+  });
+
+  document.addEventListener('keydown', event => {
+    const target = event.target;
+    const typing = target instanceof HTMLElement && (
+      target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)
+    );
+    if (event.key === '/' && !typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      event.preventDefault();
+      searchInput.focus();
+    }
+    if (event.key === 'Escape' && (searchInput.value || document.activeElement === searchInput)) {
+      searchInput.value = '';
+      searchText = '';
+      searchInput.blur();
+      renderTasks();
+    }
+  });
+}
+
+async function initialize() {
+  try {
+    const configResponse = await fetch('config.json', { cache: 'no-store' });
+    if (!configResponse.ok) throw new Error(`Could not load config.json (${configResponse.status}).`);
+    config = await configResponse.json();
+
+    if (!config.supabaseUrl || !config.supabasePublishableKey || !config.tasksTable || !config.categoriesTable) {
+      throw new Error('config.json must contain supabaseUrl, supabasePublishableKey, tasksTable and categoriesTable.');
+    }
+
+    const projectUrl = config.supabaseUrl.trim().replace(/\/+$/, '').replace(/\/rest\/v1$/, '');
+    apiBaseUrl = `${projectUrl}/rest/v1`;
+    // Publishable keys are opaque API keys: send them in apikey, not Authorization: Bearer.
+    apiHeaders = { apikey: config.supabasePublishableKey };
+
+    installEventListeners();
+    await loadCategories();
+    await loadTasks();
+  } catch (error) {
+    setStatus(`Could not initialize Taskflow: ${error.message}`, true);
+    console.error('Initialization failed:', error);
+  }
+}
+
+initialize();
