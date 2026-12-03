@@ -6,6 +6,7 @@ Extended Task Manager built with HTML, CSS and JavaScript, using Supabase (Postg
 - **Student Name:** Adel Hussein
 - **Live app:** https://vistula-team-project-73405.github.io/vistula-task-manager-extended/
 - **Repository:** https://github.com/vistula-team-project-73405/vistula-task-manager-extended
+- **Statistics page:** https://vistula-team-project-73405.github.io/vistula-task-manager-extended/statistics.html
 - **Application information:** https://vistula-team-project-73405.github.io/vistula-task-manager-extended/info.json
 
 ## Database structure
