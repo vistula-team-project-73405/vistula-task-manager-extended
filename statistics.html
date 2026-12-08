@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Statistics</title>
+  <style>
+    body { font-family: Georgia, serif; max-width: 640px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; color: #1f2933; background: #fbfaf7; }
+    .card { border: 1px solid #cbd2d9; border-radius: 6px; padding: 0.75rem; margin-bottom: 0.75rem; background: #fff; }
+    button { font: inherit; padding: 0.5rem; cursor: pointer; }
+    #message.error { color: #b42318; font-weight: bold; }
+    :focus-visible { outline: 3px solid #1d4ed8; outline-offset: 2px; }
+  </style>
+</head>
+<body>
+  <h1>Task Statistics</h1>
+  <p>Implemented by student ID: <span id="implementer-id"></span></p>
+  <p><a href="index.html">Back to Task Manager</a></p>
+
+  <button id="refresh">Refresh Statistics</button>
+  <p id="message" role="status"></p>
+
+  <div class="card">Total tasks: <strong id="total">-</strong></div>
+  <div class="card">Completed tasks: <strong id="completed">-</strong></div>
+  <div class="card">Incomplete tasks: <strong id="incomplete">-</strong></div>
+  <div class="card">Percentage completed: <strong id="percent">-</strong></div>
+
+  <h2>Tasks per category</h2>
+  <ul id="per-category"></ul>
+
+  <script>
+    const IMPLEMENTER_ID = '73226';
+    document.getElementById('implementer-id').textContent = IMPLEMENTER_ID;
+
+    const msg = document.getElementById('message');
+
+    async function loadStats() {
+      msg.textContent = 'Loading...';
+      msg.className = '';
+      try {
+        const config = await (await fetch('config.json')).json();
+        const key = config.supabasePublishableKey;
+        const res = await fetch(`${config.supabaseUrl}/rest/v1/tasks?select=*,categories(name)`, {
+          headers: { apikey: key, Authorization: `Bearer ${key}` }
+        });
+        if (!res.ok) throw new Error(`Request failed (${res.status})`);
+        const tasks = await res.json();
+
+        const total = tasks.length;
+        const done = tasks.filter(t => t.completed).length;
+        const pct = total ? ((done / total) * 100).toFixed(1) : '0.0';
+
+        const perCat = {};
+        tasks.forEach(t => {
+          const name = t.categories ? t.categories.name : 'No category';
+          perCat[name] = (perCat[name] || 0) + 1;
+        });
+
+        document.getElementById('total').textContent = total;
+        document.getElementById('completed').textContent = done;
+        document.getElementById('incomplete').textContent = total - done;
+        document.getElementById('percent').textContent = pct + '%';
+
+        const ul = document.getElementById('per-category');
+        ul.innerHTML = '';
+        Object.entries(perCat).forEach(([name, count]) => {
+          const li = document.createElement('li');
+          li.textContent = `${name}: ${count}`;
+          ul.appendChild(li);
+        });
+        msg.textContent = 'Updated: ' + new Date().toLocaleTimeString();
+      } catch (e) {
+        msg.textContent = 'Could not load statistics: ' + e.message;
+        msg.className = 'error';
+      }
+    }
+
+    document.getElementById('refresh').addEventListener('click', loadStats);
+    loadStats();
+  </script>
+</body>
+</html>
