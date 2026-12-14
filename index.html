@@ -37,7 +37,7 @@
         <div class="hero-content">
           <p class="eyebrow">YOUR ORGANIZED WORKSPACE</p>
           <h1 id="page-title">Make room for <span>what matters.</span></h1>
-          <p class="hero-copy">Organize your work by category, keep track of your progress, and make every task count.</p>
+          <p class="hero-copy">Organize your work by category, choose a color for every task, and make every task count.</p>
         </div>
         <div class="hero-decoration" aria-hidden="true">
           <span class="deco-circle circle-one"></span>
@@ -84,10 +84,29 @@
                 <option value="">Loading categories...</option>
               </select>
 
+              <label for="task-color">Color</label>
+              <div class="color-select-wrap">
+                <span id="task-color-preview" class="color-select-preview" aria-hidden="true"></span>
+                <select id="task-color" name="color" aria-label="Task color">
+                  <option value="#6366F1" selected>Indigo</option>
+                  <option value="#3B82F6">Blue</option>
+                  <option value="#16A34A">Green</option>
+                  <option value="#F59E0B">Amber</option>
+                  <option value="#EF4444">Red</option>
+                  <option value="#A855F7">Purple</option>
+                  <option value="#EC4899">Pink</option>
+                  <option value="#14B8A6">Teal</option>
+                  <option value="#F97316">Orange</option>
+                  <option value="#06B6D4">Cyan</option>
+                  <option value="#64748B">Slate</option>
+                  <option value="#111827">Charcoal</option>
+                </select>
+              </div>
+
               <button type="submit" id="task-submit" class="primary-button"><span class="button-plus" aria-hidden="true">＋</span><span>Add task</span></button>
               <button type="button" id="cancel-edit" class="text-button" hidden>Cancel editing</button>
             </form>
-            <p class="form-footnote"><span class="footnote-dot"></span>Tasks are saved in your Supabase database.</p>
+            <p class="form-footnote"><span class="footnote-dot"></span>Tasks, categories and colors are saved in Supabase.</p>
           </section>
 
           <section class="category-manager panel" aria-labelledby="category-title">
